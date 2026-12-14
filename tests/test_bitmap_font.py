@@ -1,4 +1,5 @@
 # SPDX-FileCopyrightText: 2026 Michael Traver
+# SPDX-FileCopyrightText: 2026 Shantanu
 #
 # SPDX-License-Identifier: MIT
 
@@ -7,6 +8,7 @@ from dataclasses import dataclass
 import pytest
 
 from adafruit_bitmap_font import bitmap_font
+from adafruit_bitmap_font.lvfontbin import LVGLFont
 from tests.displayio import Bitmap
 
 
@@ -188,3 +190,37 @@ def test_cache_unknown_glyph_on_load(font_and_params):
     # None should now be cached.
     assert params.unknown_code_point in font._glyphs
     assert font._glyphs[params.unknown_code_point] is None
+
+
+class TrackingFile:
+    """Track read sizes while providing the file methods LVGLFont needs."""
+
+    def __init__(self, path):
+        self.file = open(path, "rb")
+        self.read_requests = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.file.close()
+
+    def read(self, size=-1):
+        self.read_requests.append(size)
+        return self.file.read(size)
+
+    def seek(self, *args):
+        return self.file.seek(*args)
+
+    def tell(self):
+        return self.file.tell()
+
+
+def test_lvfontbin_initialization_does_not_read_glyph_table():
+    path = "examples/fonts/unifont-16.0.02-ascii-emoji.bin"
+    with TrackingFile(path) as font_file:
+        font = LVGLFont(font_file, Bitmap)
+
+        largest_read = max(font_file.read_requests)
+        assert largest_read <= 1024
+        assert font.get_glyph(ord("A")) is not None

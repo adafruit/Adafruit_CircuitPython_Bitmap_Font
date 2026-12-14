@@ -76,23 +76,26 @@ class LVGLFont(GlyphCache):
             section_size = struct.unpack("<I", buffer)[0]
             if section_size == 0:
                 break
+            if section_size < 8:
+                raise RuntimeError("Invalid LVGL section size")
             table_marker = f.read(4)
             section_start = f.tell()
-            remaining_section = f.read(section_size - 8)
+            section_end = section_start + section_size - 8
             if table_marker == b"head":
-                self._load_head(remaining_section)
+                self._load_head(f.read(min(section_size - 8, 35)))
                 # Set bounding box based on font metrics from head section
                 self._width = self._default_advance_width
                 self._height = self._font_size
                 self._x_offset = 0
                 self._y_offset = self._descent
             elif table_marker == b"cmap":
-                self._load_cmap(remaining_section, section_start)
+                self._load_cmap(section_start, section_end)
             elif table_marker == b"loca":
-                self._max_cid = struct.unpack("<I", remaining_section[0:4])[0]
+                self._max_cid = struct.unpack("<I", f.read(4))[0]
                 self._loca_start = section_start + 4
             elif table_marker == b"glyf":
                 self._glyf_start = section_start - 8
+            f.seek(section_end)
 
     def _load_head(self, data):
         self._version = struct.unpack("<I", data[0:4])[0]
@@ -122,14 +125,11 @@ class LVGLFont(GlyphCache):
         self._compression_alg = data[33]
         self._subpixel_rendering = data[34]
 
-    def _load_cmap(self, data, section_start):
-        data = memoryview(data)
-        subtable_count = struct.unpack("<I", data[0:4])[0]
+    def _load_cmap(self, section_start, section_end):
+        subtable_count = struct.unpack("<I", self.file.read(4))[0]
         self._cmap_subtables = []
-        data_offset = 4
 
-        for i in range(subtable_count):
-            subtable_header = data[data_offset + 16 * i : data_offset + 16 * (i + 1)]
+        for _ in range(subtable_count):
             # Subtable header format:
             # 4 bytes - data offset
             # 4 bytes - range start
@@ -138,6 +138,9 @@ class LVGLFont(GlyphCache):
             # 2 bytes - data entries count
             # 1 byte - format type
             # 1 byte - padding
+            if self.file.tell() + 16 > section_end:
+                raise RuntimeError("Invalid cmap subtable header size")
+            subtable_header = self.file.read(16)
             if len(subtable_header) < 16:
                 raise RuntimeError("Invalid cmap subtable header size")
 
