@@ -2,6 +2,7 @@
 #
 # SPDX-License-Identifier: MIT
 
+import struct
 from dataclasses import dataclass
 
 import pytest
@@ -188,3 +189,68 @@ def test_cache_unknown_glyph_on_load(font_and_params):
     # None should now be cached.
     assert params.unknown_code_point in font._glyphs
     assert font._glyphs[params.unknown_code_point] is None
+
+
+def _write_monospaced_lvgl_font(path, advance_width):
+    """Write a tiny LVGL font where every glyph has the same advance width.
+
+    lv_font_conv stores the advance width once in the head section for such
+    fonts and writes 0 for the per-glyph advance width bit length.
+    """
+    head = struct.pack(
+        "<IHHHhHhHhhHHBBBBBBBBBBhH",
+        1,  # version
+        4,  # table count
+        8,  # font size
+        7,  # ascent
+        -1,  # descent
+        7,  # typo ascent
+        -1,  # typo descent
+        0,  # typo line gap
+        -1,  # min y
+        7,  # max y
+        advance_width,  # default advance width
+        16,  # kerning scale
+        1,  # index to loc format (32 bit)
+        1,  # glyph id format
+        0,  # advance width format (integer)
+        1,  # bits per pixel
+        2,  # glyph bbox x/y bits
+        3,  # glyph bbox w/h bits
+        0,  # glyph advance width bits (monospaced)
+        0,  # compression
+        0,  # subpixel rendering
+        0,  # padding
+        0,  # underline position
+        0,  # underline thickness
+    )
+    head = struct.pack("<I4s", 8 + len(head), b"head") + head
+
+    # One "format 0 tiny" subtable mapping "0" and "1" to glyph ids 1 and 2.
+    cmap = struct.pack("<IIIHHHBB", 1, 0, ord("0"), 2, 1, 0, 2, 0)
+    cmap = struct.pack("<I4s", 8 + len(cmap), b"cmap") + cmap
+
+    # Glyph header: x=0, y=0, w=2, h=2 then 4 pixels; no advance width bits.
+    glyph = bytes([0b00000100, 0b10101000])
+    glyf = struct.pack("<I4s", 8 + 3 * len(glyph), b"glyf") + glyph * 3
+
+    loca = struct.pack("<IIII", 3, 8, 8 + len(glyph), 8 + 2 * len(glyph))
+    loca = struct.pack("<I4s", 8 + len(loca), b"loca") + loca
+
+    with open(path, "wb") as font_file:
+        font_file.write(head + cmap + loca + glyf)
+
+
+def test_lvfontbin_monospaced_advance_width(tmp_path):
+    path = str(tmp_path / "mono.bin")
+    _write_monospaced_lvgl_font(path, advance_width=5)
+
+    font = bitmap_font.load_font(path, Bitmap)
+    font.load_glyphs("01")
+
+    for char in "01":
+        glyph = font.get_glyph(ord(char))
+        assert glyph is not None
+        assert glyph.width == 2
+        assert glyph.height == 2
+        assert glyph.shift_x == 5
