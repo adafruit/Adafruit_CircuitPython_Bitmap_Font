@@ -254,6 +254,9 @@ class LVGLFont(GlyphCache):
             # Read glyph header data
             self._seek(self._glyf_start + glyph_offset)
             glyph_advance = self._read_bits(self._glyph_advance_bits)
+            if self._glyph_advance_bits == 0:
+                # Monospaced fonts store one advance width in the head section
+                glyph_advance = self._default_advance_width
             if self._advance_format == 1:  # 4 fractional bits
                 glyph_advance = (glyph_advance + 8) >> 4
 
